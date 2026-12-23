@@ -38,6 +38,13 @@ impl AnisetteData {
         Self::new(self.config.clone()).await
     }
 
+    pub fn user_agent(&self) -> &str {
+        self.base_headers
+            .get("User-Agent")
+            .map(String::as_str)
+            .unwrap_or(omnisette::adi_proxy::AKD_USER_AGENT)
+    }
+
     pub fn generate_headers(
         &self,
         cpd: bool,
@@ -49,23 +56,10 @@ impl AnisetteData {
         }
 
         let mut headers = self.base_headers.clone();
-        let old_client_info = headers.remove("X-Mme-Client-Info");
-
-        if client_info {
-            let client_info = match old_client_info {
-                Some(v) => {
-                    let temp = v.as_str();
-
-                    temp.replace(
-                        temp.split('<').nth(3).unwrap().split('>').nth(0).unwrap(),
-                        "com.apple.AuthKit/1 (com.apple.akd/1.0)",
-                    )
-                }
-                None => {
-                    return headers;
-                }
-            };
-            headers.insert("X-Mme-Client-Info".to_owned(), client_info.to_owned());
+        // User-Agent is HTTP metadata, not part of the anisette CPD dictionary.
+        headers.remove("User-Agent");
+        if !client_info {
+            headers.remove("X-Mme-Client-Info");
         }
 
         if app_info {

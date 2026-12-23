@@ -2,7 +2,6 @@
 
 use std::{collections::HashMap, fs, io::Cursor, path::PathBuf};
 
-use crate::adi_proxy::LOOKUP_CLIENT_INFO;
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose;
@@ -142,6 +141,7 @@ pub struct AnisetteData {
     one_time_password: String,
     routing_info: String,
     device_description: String,
+    user_agent: String,
     local_user_id: String,
     device_unique_identifier: String,
 }
@@ -159,6 +159,7 @@ impl AnisetteData {
                 ("X-Apple-I-SRL-NO".to_string(), serial),
                 ("X-Apple-I-TimeZone".to_string(), "UTC".to_string()),
                 ("X-Apple-Locale".to_string(), "en_US".to_string()),
+                ("User-Agent".to_string(), self.user_agent.clone()),
                 ("X-Apple-I-MD-RINFO".to_string(), self.routing_info.clone()),
                 ("X-Apple-I-MD-LU".to_string(), self.local_user_id.clone()),
                 (
@@ -186,27 +187,43 @@ fn make_reqwest() -> Result<Client, AnisetteError> {
 
 impl AnisetteClient {
     pub async fn new(url: String) -> Result<AnisetteClient, AnisetteError> {
+        let url = url.trim_end_matches('/').to_string();
         let path = format!("{}/v3/client_info", url);
         let http_client = make_reqwest()?;
-        let client_info = http_client
+        let mut client_info = http_client
             .get(path)
             .send()
             .await?
             .json::<AnisetteClientInfo>()
             .await?;
+        // Keep the provider's machine identity; GsService2 expects the legacy OS name.
+        client_info.client_info = client_info.client_info.replace("<macOS;", "<Mac OS X;");
         Ok(AnisetteClient { client_info, url })
+    }
+
+    fn state_file_name(&self) -> String {
+        // Legacy state.plist has no provider/identity association and cannot be reused safely.
+        let mut hasher = Sha256::new();
+        for value in [
+            self.url.as_str(),
+            self.client_info.client_info.as_str(),
+            self.client_info.user_agent.as_str(),
+        ] {
+            hasher.update(value.as_bytes());
+            hasher.update(b"\0");
+        }
+        format!("state-{}.plist", encode_hex(&hasher.finalize()))
     }
 
     fn build_apple_request(
         &self,
         state: &AnisetteState,
         builder: RequestBuilder,
-        client_info: &str,
     ) -> RequestBuilder {
         let dt: DateTime<Utc> = Utc::now().round_subsecs(0);
 
         builder
-            .header("X-Mme-Client-Info", client_info)
+            .header("X-Mme-Client-Info", &self.client_info.client_info)
             .header("User-Agent", &self.client_info.user_agent)
             .header("Content-Type", "text/x-xml-plist")
             .header("X-Apple-I-MD-LU", encode_hex(&state.md_lu()))
@@ -275,6 +292,7 @@ impl AnisetteClient {
                 one_time_password,
                 routing_info,
                 device_description: self.client_info.client_info.clone(),
+                user_agent: self.client_info.user_agent.clone(),
                 local_user_id: encode_hex(&state.md_lu()),
                 device_unique_identifier: state.device_id(),
             }),
@@ -288,7 +306,6 @@ impl AnisetteClient {
             .build_apple_request(
                 &state,
                 http_client.get("https://gsa.apple.com/grandslam/GsService2/lookup"),
-                LOOKUP_CLIENT_INFO,
             )
             .send()
             .await?;
@@ -367,7 +384,6 @@ impl AnisetteClient {
                             .build_apple_request(
                                 state,
                                 http_client.post(start_provisioning_url),
-                                &self.client_info.client_info,
                             )
                             .body(plist_to_string(&body_data)?)
                             .send()
@@ -409,7 +425,6 @@ impl AnisetteClient {
                             .build_apple_request(
                                 state,
                                 http_client.post(end_provisioning_url),
-                                &self.client_info.client_info,
                             )
                             .body(plist_to_string(&body_data)?)
                             .send()
@@ -495,7 +510,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
 
         fs::create_dir_all(&self.configuration_path)?;
 
-        let config_path = self.configuration_path.join("state.plist");
+        let config_path = self.configuration_path.join(client.state_file_name());
         if self.state.is_none() {
             self.state = Some(if let Ok(text) = plist::from_file(&config_path) {
                 text
