@@ -18,6 +18,10 @@ use uuid::Uuid;
 
 use crate::{AnisetteError, anisette_headers_provider::AnisetteHeadersProvider};
 
+// Providers can advertise obsolete CFNetwork versions. Keep their machine identity,
+// but use a current akd User-Agent for provisioning and subsequent GSA requests.
+const AUTHKIT_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
+
 fn plist_to_string<T: serde::Serialize>(value: &T) -> Result<String, plist::Error> {
     plist_to_buf(value).map(|val| String::from_utf8(val).unwrap())
 }
@@ -198,6 +202,11 @@ impl AnisetteClient {
             .await?;
         // Keep the provider's machine identity; GsService2 expects the legacy OS name.
         client_info.client_info = client_info.client_info.replace("<macOS;", "<Mac OS X;");
+        client_info.user_agent = AUTHKIT_USER_AGENT.to_string();
+        debug!(
+            "Anisette provider {}: client info {:?}, User-Agent {:?}",
+            url, client_info.client_info, client_info.user_agent
+        );
         Ok(AnisetteClient { client_info, url })
     }
 

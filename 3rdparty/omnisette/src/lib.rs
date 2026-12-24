@@ -55,9 +55,9 @@ pub enum AnisetteError {
     Anyhow(#[from] anyhow::Error),
 }
 
-pub const DEFAULT_ANISETTE_URL: &str = "https://ani3.stikstore.app/";
+pub const DEFAULT_ANISETTE_URL: &str = "https://mac-ani.jkcoxson.com/";
 
-pub const DEFAULT_ANISETTE_URL_V3: &str = "https://ani3.stikstore.app";
+pub const DEFAULT_ANISETTE_URL_V3: &str = "https://mac-ani.jkcoxson.com";
 
 #[derive(Clone, Debug)]
 pub struct AnisetteConfiguration {
